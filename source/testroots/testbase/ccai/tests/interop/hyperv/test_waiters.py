@@ -120,7 +120,7 @@ def test_wait_for_state_reaches_desired():
     vm_record = {"Name": "vm01", "Id": "vm-1", "State": "Running",
                  "Generation": 2, "ProcessorCount": 2,
                  "MemoryStartup": 1, "Notes": ""}
-    runner.seed(contains="Get-VM -Name 'vm01'",
+    runner.seed(contains="Get-VM | Where-Object Name -eq 'vm01'",
                 stdout=json.dumps(vm_record))
     client = HypervClient(runner=runner, credential=_credential())
     vm = client.wait_for_state(name="vm01", desired_state="Running",
@@ -134,7 +134,7 @@ def test_wait_for_state_times_out():
     vm_record = {"Name": "vm01", "Id": "vm-1", "State": "Off",
                  "Generation": 2, "ProcessorCount": 2,
                  "MemoryStartup": 1, "Notes": ""}
-    runner.seed(contains="Get-VM -Name 'vm01'",
+    runner.seed(contains="Get-VM | Where-Object Name -eq 'vm01'",
                 stdout=json.dumps(vm_record))
     client = HypervClient(runner=runner, credential=_credential())
     aspects = AspectsRunner(completion_interval=0.001,

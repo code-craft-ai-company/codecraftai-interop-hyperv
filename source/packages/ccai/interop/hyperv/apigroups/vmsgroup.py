@@ -67,6 +67,13 @@ class VmsGroup:
         """
             Look up a single VM by name with ``Get-VM``.
 
+            The lookup filters the ``Get-VM`` listing with ``Where-Object``
+            rather than passing ``-Name``: ``Get-VM -Name`` writes a
+            not-found error for an absent VM, which makes ``pwsh`` exit
+            non-zero even under ``-ErrorAction SilentlyContinue``.  The
+            filter also treats the name literally (``-Name`` accepts
+            wildcards).
+
             :param name: The VM name.
             :param aspects: AspectsRunner controlling behaviour.
 
@@ -74,8 +81,7 @@ class VmsGroup:
             :raises: HypervCmdletError
         """
         builder = PwshScriptBuilder(cmdlet="Get-VM")
-        builder.parameter(name="Name", value=name)
-        builder.literal_parameter(name="ErrorAction", value="SilentlyContinue")
+        builder.where_equals(property_name="Name", value=name)
         record = self._dispatcher.dispatch_record(builder=builder,
                                                   aspects=aspects)
         if record is None or not isinstance(record, dict):

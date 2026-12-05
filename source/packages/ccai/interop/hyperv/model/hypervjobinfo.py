@@ -16,6 +16,8 @@ from typing import Any, Dict, Optional
 
 from ccai.interfaces.itaskhandle import TaskState
 
+from ccai.interop.hyperv.model.hypervenums import enum_name, JOB_STATE_NAMES
+
 
 # Mapping from the PowerShell job state string to the neutral TaskState.
 _JOB_STATE_MAP: Dict[str, TaskState] = {
@@ -34,6 +36,9 @@ class HypervJobInfo:
     """
         Typed record describing a background PowerShell job as reported by
         ``Get-Job``.
+
+        .. deprecated:: 1.3.0
+            See :class:`JobsGroup`; kept for API compatibility.
     """
     job_id: str
     name: str
@@ -52,7 +57,8 @@ class HypervJobInfo:
         """
         job_id = str(record.get("Id", ""))
         name = str(record.get("Name", ""))
-        state = str(record.get("State", ""))
+        state = enum_name(value=record.get("State", ""),
+                          names=JOB_STATE_NAMES)
         progress = int(record.get("PercentComplete", 0))
         error = record.get("Error", None)
         normalized_error = str(error) if error is not None else None

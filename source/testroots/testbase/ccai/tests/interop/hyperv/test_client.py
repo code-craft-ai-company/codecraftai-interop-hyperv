@@ -132,7 +132,7 @@ def test_new_vm_idempotent_when_present():
     vm_record = {"Name": "vm01", "Id": "vm-1", "State": "Off",
                  "Generation": 2, "ProcessorCount": 2,
                  "MemoryStartup": 2147483648, "Notes": ""}
-    runner.seed(contains="Get-VM -Name 'vm01'",
+    runner.seed(contains="Get-VM | Where-Object Name -eq 'vm01'",
                 stdout=json.dumps(vm_record))
     runner.seed(contains="New-VM", stdout="{}", exit_code=1)
     client = HypervClient(runner=runner, credential=_credential())
@@ -151,7 +151,7 @@ def test_set_vm_processor_noop_when_already_matching():
     vm_record = {"Name": "vm01", "Id": "vm-1", "State": "Off",
                  "Generation": 2, "ProcessorCount": 4,
                  "MemoryStartup": 2147483648, "Notes": ""}
-    runner.seed(contains="Get-VM -Name 'vm01'",
+    runner.seed(contains="Get-VM | Where-Object Name -eq 'vm01'",
                 stdout=json.dumps(vm_record))
     client = HypervClient(runner=runner, credential=_credential())
     client.hardware.set_vm_processor(name="vm01", count=4)
@@ -166,7 +166,7 @@ def test_set_vm_processor_dispatches_when_drifted():
     vm_record = {"Name": "vm01", "Id": "vm-1", "State": "Off",
                  "Generation": 2, "ProcessorCount": 2,
                  "MemoryStartup": 2147483648, "Notes": ""}
-    runner.seed(contains="Get-VM -Name 'vm01'",
+    runner.seed(contains="Get-VM | Where-Object Name -eq 'vm01'",
                 stdout=json.dumps(vm_record))
     runner.seed(contains="Set-VMProcessor", stdout="")
     client = HypervClient(runner=runner, credential=_credential())

@@ -48,6 +48,10 @@ class VhdxGroup:
         """
             Look up a VHDX with ``Get-VHD``.
 
+            The lookup is guarded with ``Test-Path``: ``Get-VHD`` writes an
+            error for an absent path, which makes ``pwsh`` exit non-zero
+            even under ``-ErrorAction SilentlyContinue``.
+
             :param path: The VHDX file path.
             :param aspects: AspectsRunner controlling behaviour.
 
@@ -56,7 +60,7 @@ class VhdxGroup:
         """
         builder = PwshScriptBuilder(cmdlet="Get-VHD")
         builder.parameter(name="Path", value=path)
-        builder.literal_parameter(name="ErrorAction", value="SilentlyContinue")
+        builder.only_if_path_exists(path=path)
 
         record = self._dispatcher.dispatch_record(builder=builder,
                                                   aspects=aspects)

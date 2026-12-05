@@ -14,6 +14,8 @@ __credits__ = []
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
+from ccai.interop.hyperv.model.hypervenums import enum_name, VHD_TYPE_NAMES
+
 
 @dataclass
 class HypervVhdxInfo:
@@ -36,7 +38,8 @@ class HypervVhdxInfo:
         """
         path = str(record.get("Path", ""))
         size_bytes = int(record.get("Size", 0))
-        vhd_type = str(record.get("VhdType", ""))
+        vhd_type = enum_name(value=record.get("VhdType", ""),
+                             names=VHD_TYPE_NAMES)
         parent = record.get("ParentPath", None)
         normalized_parent = str(parent) if parent is not None else None
 

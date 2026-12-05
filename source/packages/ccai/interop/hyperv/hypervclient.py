@@ -190,6 +190,11 @@ class HypervClient:
         """
             Return the background-job API group.
 
+            .. deprecated:: 1.3.0
+                ``JobsGroup.get`` raises :class:`SemanticError`: a job
+                started in one ``pwsh`` dispatch is never visible to
+                ``Get-Job`` in another.
+
             :returns: The JobsGroup.
         """
         rtnval = self._jobs

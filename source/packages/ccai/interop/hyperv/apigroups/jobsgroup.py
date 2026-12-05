@@ -12,22 +12,30 @@ __copyright__ = "Copyright 2026, Code Craft AI LLC"
 __credits__ = []
 
 
+import os
+
+from ccai.errors.exceptions import SemanticError
+
 from ccai.interop.hyperv.aspectshyperv import (
     AspectsRunner, DEFAULT_HYPERV_ASPECTS
-)
-from ccai.interop.hyperv.exceptions.hypervcmdleterror import (
-    HypervCmdletError
 )
 from ccai.interop.hyperv.model.hypervjobinfo import HypervJobInfo
 from ccai.interop.hyperv.pwsh.powershelldispatcher import (
     PowershellDispatcher
 )
-from ccai.interop.hyperv.pwsh.pwshscriptbuilder import PwshScriptBuilder
 
 
 class JobsGroup:
     """
         API group covering background PowerShell job introspection.
+
+        .. deprecated:: 1.3.0
+            ``Get-Job`` only sees jobs started in the *current* PowerShell
+            session, and every dispatch runs in a fresh ``pwsh -Command``
+            process, so no job can ever be observed through this group.
+            :meth:`get` raises :class:`SemanticError` explaining this.  The
+            group is kept for API compatibility until long-running
+            operations are redesigned around a host-scoped mechanism.
     """
 
     def __init__(self, *, dispatcher: PowershellDispatcher) -> None:
@@ -45,24 +53,33 @@ class JobsGroup:
         """
             Query a background job with ``Get-Job``.
 
+            .. deprecated:: 1.3.0
+                Always raises :class:`SemanticError`; see :class:`JobsGroup`.
+
             :param job_id: The PowerShell job identifier.
             :param aspects: AspectsRunner controlling behaviour.
 
-            :returns: A HypervJobInfo record.
-            :raises: HypervCmdletError
+            :returns: Never returns.
+            :raises: SemanticError
         """
-        builder = PwshScriptBuilder(cmdlet="Get-Job")
-        builder.parameter(name="Id", value=job_id)
-        record = self._dispatcher.dispatch_record(builder=builder,
-                                                  aspects=aspects)
-        if record is None or not isinstance(record, dict):
-            err_msg = "Get-Job returned no job record for id {!r}.".format(
-                job_id
-            )
-            raise HypervCmdletError(err_msg, command_line=builder.render())
-
-        rtnval = HypervJobInfo.from_json(record)
-        return rtnval
+        err_msg_lines = [
+            "JobsGroup.get cannot observe a PowerShell background job and is "
+            "deprecated."
+        ]
+        err_msg_lines.append(
+            "WHY: Get-Job only reports jobs started in the current PowerShell "
+            "session, and every Hyper-V cmdlet is dispatched in a fresh "
+            "'pwsh -NoProfile -NonInteractive -Command' process, so a job "
+            "started by one dispatch is never visible to the next."
+        )
+        err_msg_lines.append(
+            "INSTEAD: run the operation synchronously through the API groups "
+            "(they block until the cmdlet completes) and poll the resulting "
+            "state, e.g. HypervClient.wait_for_state."
+        )
+        err_msg_lines.append("JOB-ID: {}".format(job_id))
+        err_msg = os.linesep.join(err_msg_lines)
+        raise SemanticError(err_msg)
 
 
 __all__ = ["JobsGroup"]

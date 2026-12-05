@@ -14,6 +14,8 @@ __credits__ = []
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
+from ccai.interop.hyperv.model.hypervenums import enum_name, VM_STATE_NAMES
+
 
 @dataclass
 class HypervVm:
@@ -29,6 +31,7 @@ class HypervVm:
     memory_startup_bytes: int
     notes: str
     ip_addresses: List[str] = field(default_factory=list)
+    dynamic_memory_enabled: bool = False
 
     @classmethod
     def from_json(cls, record: Dict[str, Any]) -> "HypervVm":
@@ -41,11 +44,14 @@ class HypervVm:
         """
         name = str(record.get("Name", ""))
         vm_id = str(record.get("Id", record.get("VMId", "")))
-        state = str(record.get("State", ""))
+        state = enum_name(value=record.get("State", ""),
+                          names=VM_STATE_NAMES)
         generation = int(record.get("Generation", 2))
         processor_count = int(record.get("ProcessorCount", 0))
         memory_startup_bytes = int(record.get("MemoryStartup", 0))
         notes = str(record.get("Notes", ""))
+        dynamic_memory_enabled = record.get("DynamicMemoryEnabled",
+                                            False) is True
 
         raw_ips = record.get("IPAddresses", None)
         ip_addresses: List[str] = []
@@ -59,5 +65,6 @@ class HypervVm:
                      generation=generation,
                      processor_count=processor_count,
                      memory_startup_bytes=memory_startup_bytes,
-                     notes=notes, ip_addresses=ip_addresses)
+                     notes=notes, ip_addresses=ip_addresses,
+                     dynamic_memory_enabled=dynamic_memory_enabled)
         return rtnval
