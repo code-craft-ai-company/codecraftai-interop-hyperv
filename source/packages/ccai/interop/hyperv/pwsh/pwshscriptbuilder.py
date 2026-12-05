@@ -30,8 +30,13 @@ class PwshScriptBuilder:
         ...).  Switch flags and quoted parameters are appended in a
         deterministic order, and :meth:`render` produces the final command
         line.  By default the rendered command is piped through
-        ``ConvertTo-Json -Compress`` so the runner returns a structured
-        wire shape.
+        ``ConvertTo-Json -Compress -EnumsAsStrings`` (see
+        :func:`render_json_pipe`) so the runner returns a structured wire
+        shape with enumeration values rendered by name.
+
+        A builder may also extend the statement into a pipeline
+        (:meth:`where_equals`, :meth:`pipe_to`) or guard it on the
+        existence of a path (:meth:`only_if_path_exists`).
     """
 
     def __init__(self, *, cmdlet: str) -> None:
@@ -53,6 +58,8 @@ class PwshScriptBuilder:
 
         self._cmdlet: str = cmdlet
         self._tokens: List[str] = []
+        self._pipeline: List[str] = []
+        self._guard_path: Optional[str] = None
         self._convert_to_json: bool = True
         self._json_depth: int = 6
         return
@@ -105,6 +112,94 @@ class PwshScriptBuilder:
         rtnval = self
         return rtnval
 
+    def bool_parameter(self, *, name: str,
+                       value: bool) -> "PwshScriptBuilder":
+        """
+            Append a named ``[bool]`` parameter bound to a PowerShell
+            Boolean (``-Name:$true`` / ``-Name:$false``).
+
+            A bare word such as ``true`` is a String argument, which the
+            parameter binder rejects for a ``[bool]`` parameter.
+
+            :param name: The cmdlet parameter name (without leading dash).
+            :param value: The Python boolean value.
+
+            :returns: This builder, for chaining.
+            :raises: SemanticError
+        """
+        self._validate_param_name(name=name)
+        if not isinstance(value, bool):
+            err_msg_lines = [
+                "PwshScriptBuilder.bool_parameter requires a bool value."
+            ]
+            err_msg_lines.append("NAME: {}".format(name))
+            err_msg_lines.append("VALUE: {!r}".format(value))
+            err_msg = os.linesep.join(err_msg_lines)
+            raise SemanticError(err_msg)
+        if value is True:
+            self._tokens.append("-{}:$true".format(name))
+        else:
+            self._tokens.append("-{}:$false".format(name))
+        rtnval = self
+        return rtnval
+
+    def where_equals(self, *, property_name: str,
+                     value: str) -> "PwshScriptBuilder":
+        """
+            Append a ``| Where-Object <Property> -eq '<value>'`` filter
+            stage to the pipeline.
+
+            Filtering a listing never raises a not-found error, so a lookup
+            rendered this way exits 0 whether or not anything matched.
+
+            :param property_name: The object property to compare.
+            :param value: The raw string value; quoted safely.
+
+            :returns: This builder, for chaining.
+            :raises: SemanticError
+        """
+        self._validate_param_name(name=property_name)
+        quoted = pwsh_quote(value=value)
+        self._pipeline.append("Where-Object {} -eq {}".format(
+            property_name, quoted
+        ))
+        rtnval = self
+        return rtnval
+
+    def pipe_to(self, *, cmdlet: str) -> "PwshScriptBuilder":
+        """
+            Append a bare cmdlet stage (``| <Cmdlet>``) to the pipeline;
+            the stage receives the previous stage's objects as input.
+
+            :param cmdlet: The PowerShell cmdlet name.
+
+            :returns: This builder, for chaining.
+            :raises: SemanticError
+        """
+        self._validate_cmdlet(cmdlet=cmdlet)
+        self._pipeline.append(cmdlet)
+        rtnval = self
+        return rtnval
+
+    def only_if_path_exists(self, *, path: str) -> "PwshScriptBuilder":
+        """
+            Guard the statement with ``if (Test-Path -LiteralPath '<path>')``.
+
+            ``Test-Path`` reports an absent path as ``$false`` without
+            writing an error, so a guarded lookup of an absent item exits 0
+            with empty output, while errors raised by the guarded statement
+            itself still produce a non-zero exit.
+
+            :param path: The path whose existence gates the statement.
+
+            :returns: This builder, for chaining.
+            :raises: SemanticError
+        """
+        self._guard_path = path
+        pwsh_quote(value=path)
+        rtnval = self
+        return rtnval
+
     def switch(self, *, name: str) -> "PwshScriptBuilder":
         """
             Append a boolean switch flag.
@@ -140,11 +235,17 @@ class PwshScriptBuilder:
         """
         parts: List[str] = [self._cmdlet]
         parts.extend(self._tokens)
-        statement = " ".join(parts)
+        stages: List[str] = [" ".join(parts)]
+        stages.extend(self._pipeline)
 
         if self._convert_to_json is True:
-            rtnval = "{} | ConvertTo-Json -Depth {} -Compress".format(
-                statement, self._json_depth
+            stages.append(render_json_pipe(depth=self._json_depth))
+
+        statement = " | ".join(stages)
+
+        if self._guard_path is not None:
+            rtnval = "if (Test-Path -LiteralPath {}) {{ {} }}".format(
+                pwsh_quote(value=self._guard_path), statement
             )
             return rtnval
 
@@ -165,6 +266,27 @@ class PwshScriptBuilder:
         rtnval = ["pwsh", "-NoProfile", "-NonInteractive", "-Command",
                   self.render()]
         return rtnval
+
+    @staticmethod
+    def _validate_cmdlet(*, cmdlet: str) -> None:
+        """
+            Validate a pipeline-stage cmdlet name is a single bare token.
+
+            :param cmdlet: The candidate cmdlet name.
+
+            :raises: SemanticError
+        """
+        if cmdlet is None or len(cmdlet) == 0:
+            raise SemanticError(
+                "PwshScriptBuilder requires a non-empty 'cmdlet' name."
+            )
+        for ch in cmdlet:
+            if not ch.isalnum() and ch != "-":
+                raise SemanticError(
+                    "PwshScriptBuilder 'cmdlet' must be a single bare "
+                    "token, got {!r}.".format(cmdlet)
+                )
+        return
 
     @staticmethod
     def _validate_param_name(*, name: str) -> None:
@@ -188,4 +310,24 @@ class PwshScriptBuilder:
         return
 
 
-__all__ = ["PwshScriptBuilder"]
+def render_json_pipe(*, depth: int = 6) -> str:
+    """
+        Render the ``ConvertTo-Json`` stage every structured cmdlet output
+        is piped through.
+
+        ``-EnumsAsStrings`` makes .NET enumeration values (``VMState``,
+        ``VhdType``, ``VMSwitchType``, ...) serialise by name; without it
+        ``ConvertTo-Json`` writes their numeric values.  The models still
+        accept numeric values for compatibility.
+
+        :param depth: The ``-Depth`` passed to ``ConvertTo-Json``.
+
+        :returns: The pipeline stage text (without the leading ``|``).
+    """
+    rtnval = "ConvertTo-Json -Depth {} -Compress -EnumsAsStrings".format(
+        depth
+    )
+    return rtnval
+
+
+__all__ = ["PwshScriptBuilder", "render_json_pipe"]

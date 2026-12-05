@@ -14,6 +14,10 @@ __credits__ = []
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
+from ccai.interop.hyperv.model.hypervenums import (
+    enum_name, VM_SWITCH_TYPE_NAMES
+)
+
 
 @dataclass
 class HypervVirtualSwitch:
@@ -36,7 +40,8 @@ class HypervVirtualSwitch:
             :returns: A HypervVirtualSwitch instance.
         """
         name = str(record.get("Name", ""))
-        switch_type = str(record.get("SwitchType", ""))
+        switch_type = enum_name(value=record.get("SwitchType", ""),
+                                names=VM_SWITCH_TYPE_NAMES)
         adapter_desc = record.get("NetAdapterInterfaceDescription", None)
         normalized_adapter = (
             str(adapter_desc) if adapter_desc is not None else None

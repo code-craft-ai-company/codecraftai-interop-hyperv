@@ -31,6 +31,12 @@ class HypervTaskHandle:
         completion interval and distinguishes "timed out waiting"
         (raises :class:`TimeoutError`) from "task finished but failed"
         (returns a terminal :class:`TaskResult`).
+
+        .. deprecated:: 1.3.0
+            The owning :class:`JobsGroup` cannot observe PowerShell jobs
+            across dispatches (each runs in a fresh ``pwsh`` process), so
+            :meth:`wait` over a real :class:`JobsGroup` raises
+            :class:`SemanticError`.  Kept for API compatibility.
     """
 
     def __init__(self, *, job_id: str, jobs_group: object) -> None:

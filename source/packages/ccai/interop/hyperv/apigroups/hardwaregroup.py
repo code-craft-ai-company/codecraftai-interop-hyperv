@@ -84,25 +84,24 @@ class HardwareGroup:
         """
         current = self._vms_group.get_vm(name=name, aspects=aspects)
         if current is not None:
-            if current.memory_startup_bytes == startup_bytes and dynamic is False:
+            startup_matches = current.memory_startup_bytes == startup_bytes
+            static_matches = (dynamic is False and
+                              current.dynamic_memory_enabled is False)
+            if startup_matches and static_matches:
                 return
 
         builder = PwshScriptBuilder(cmdlet="Set-VMMemory")
         builder.parameter(name="VMName", value=name)
         builder.literal_parameter(name="StartupBytes",
                                   value=str(startup_bytes))
+        builder.bool_parameter(name="DynamicMemoryEnabled", value=dynamic)
         if dynamic is True:
-            builder.literal_parameter(name="DynamicMemoryEnabled",
-                                      value="true")
             if min_bytes > 0:
                 builder.literal_parameter(name="MinimumBytes",
                                           value=str(min_bytes))
             if max_bytes > 0:
                 builder.literal_parameter(name="MaximumBytes",
                                           value=str(max_bytes))
-        else:
-            builder.literal_parameter(name="DynamicMemoryEnabled",
-                                      value="false")
         builder.without_json()
         self._dispatcher.dispatch_void(builder=builder, aspects=aspects)
         return

@@ -18,13 +18,22 @@ import os
 from ccai.errors.exceptions import SemanticError
 
 
+# The PowerShell tokenizer treats every one of these characters as a
+# single-quote-character (language spec section 2.3.5.2; CharTraits
+# IsSingleQuote): U+0027, U+2018, U+2019, U+201A and U+201B.  Any of them
+# terminates a verbatim string unless it is doubled.
+PWSH_SINGLE_QUOTE_CHARS = "'\u2018\u2019\u201a\u201b"
+
+
 def pwsh_quote(*, value: str) -> str:
     """
         Quote a string for safe inclusion in a PowerShell command line.
 
-        PowerShell single-quoted strings are literal: the only character
-        requiring escaping is the single quote itself, which is escaped by
-        doubling it.  No other character — including ``"``, ``;``, ``|``,
+        PowerShell single-quoted strings are literal: the only characters
+        requiring escaping are the single-quote-characters (the ASCII
+        apostrophe and the typographic quotes U+2018 to U+201B, all of
+        which the tokenizer accepts as quote delimiters), each of which is
+        escaped by doubling it.  No other character — including ``"``, ``;``, ``|``,
         ``$``, and backtick — has special meaning inside a single-quoted
         string, so this rendering eliminates command injection.
 
@@ -60,7 +69,13 @@ def pwsh_quote(*, value: str) -> str:
         err_msg = os.linesep.join(err_msg_lines)
         raise SemanticError(err_msg)
 
-    doubled = value.replace("'", "''")
+    doubled_parts = []
+    for ch in value:
+        if ch in PWSH_SINGLE_QUOTE_CHARS:
+            doubled_parts.append(ch + ch)
+        else:
+            doubled_parts.append(ch)
+    doubled = "".join(doubled_parts)
     rtnval = "'{}'".format(doubled)
     return rtnval
 
@@ -88,8 +103,18 @@ def pwsh_unquote(*, literal: str) -> str:
         )
 
     inner = literal[1:-1]
-    rtnval = inner.replace("''", "'")
+    unquoted_parts = []
+    index = 0
+    while index < len(inner):
+        ch = inner[index]
+        unquoted_parts.append(ch)
+        if ch in PWSH_SINGLE_QUOTE_CHARS:
+            # A doubled single-quote-character stands for its first
+            # character; skip the escaping partner.
+            index += 1
+        index += 1
+    rtnval = "".join(unquoted_parts)
     return rtnval
 
 
-__all__ = ["pwsh_quote", "pwsh_unquote"]
+__all__ = ["PWSH_SINGLE_QUOTE_CHARS", "pwsh_quote", "pwsh_unquote"]

@@ -21,7 +21,9 @@ from ccai.interop.hyperv.pwsh.pwshscriptbuilder import PwshScriptBuilder
 def test_render_simple_cmdlet():
     builder = PwshScriptBuilder(cmdlet="Get-VMHost")
     rendered = builder.render()
-    assert rendered == "Get-VMHost | ConvertTo-Json -Depth 6 -Compress"
+    # -EnumsAsStrings: decisions.md D11 (MYT-151).
+    assert rendered == ("Get-VMHost | ConvertTo-Json -Depth 6 -Compress "
+                        "-EnumsAsStrings")
     return
 
 

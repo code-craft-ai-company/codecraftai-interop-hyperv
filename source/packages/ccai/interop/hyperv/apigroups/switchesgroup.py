@@ -104,17 +104,16 @@ class SwitchesGroup:
 
         builder = PwshScriptBuilder(cmdlet="New-VMSwitch")
         builder.parameter(name="Name", value=spec.name)
-        builder.literal_parameter(name="SwitchType",
-                                  value=spec.switch_type)
-        if spec.switch_type == "External" and spec.net_adapter_name is not None:
+        if spec.switch_type == "External":
+            # -SwitchType accepts only Internal/Private (its own parameter
+            # set); -NetAdapterName selects the External set implicitly.
             builder.parameter(name="NetAdapterName",
                               value=spec.net_adapter_name)
-            if spec.allow_management_os is True:
-                builder.literal_parameter(name="AllowManagementOS",
-                                          value="true")
-            else:
-                builder.literal_parameter(name="AllowManagementOS",
-                                          value="false")
+            builder.bool_parameter(name="AllowManagementOS",
+                                   value=spec.allow_management_os is True)
+        else:
+            builder.literal_parameter(name="SwitchType",
+                                      value=spec.switch_type)
 
         record = self._dispatcher.dispatch_record(builder=builder,
                                                   aspects=aspects)
