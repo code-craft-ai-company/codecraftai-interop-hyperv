@@ -192,19 +192,23 @@ class VhdxGroup:
             volume is the one partition holding ``Windows\\System32``
             (reached by its drive letter, or by its ``\\\\?\\Volume{...}``
             path when it has none).  The file is written there the way
-            :meth:`HostGroup.write_file` writes (base64 chunks, verified,
-            renamed into place; missing directories are created, an
-            existing file is replaced), and the VHDX is always dismounted
+            :meth:`HostGroup.write_file` writes (verified, renamed into
+            place; missing directories are created, an existing file is
+            replaced), and the VHDX is always dismounted
             in a ``finally``.  A failed dismount is raised: on its own when
             the write succeeded, or as a HypervCmdletError naming both
             failures (chained from the write failure) when the write also
             failed.  The content never appears in an error message.
 
-            The content travels base64-encoded inside the PowerShell
-            commands, so with a remote SSH runner a chunk can briefly
-            appear in the host's process list.  A later foundations change
-            (a bytes or stdin channel on ``ICommandRunner``) will move it to
-            stdin.
+            When the runner declares ``private_stdin``
+            (``runner_capabilities(runner)``), the content goes on the
+            script's standard input in one dispatch: raw bytes when the
+            runner also declares ``binary_stdin``, base64 text otherwise.
+            Otherwise (the fallback, unchanged from 1.4.0) it goes
+            base64-encoded inside the PowerShell commands in bounded
+            chunks, so with a remote SSH runner a chunk can briefly appear
+            in the host's process list, and a runner that logs its argv
+            logs the chunks.
 
             A VHDX that is already attached on the host is refused and left
             attached.  The VHDX must not be in use by a running VM.

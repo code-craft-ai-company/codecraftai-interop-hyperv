@@ -3,7 +3,9 @@
         :platform: Darwin, Linux, Unix, Windows
         :synopsis: Module that contains the :class:`PwshFileWriter` which
                    writes bytes to a file on the Hyper-V host through the
-                   package's ``pwsh`` transport, base64 in bounded chunks.
+                   package's ``pwsh`` transport: on the runner's private
+                   stdin when it declares one, otherwise base64 in bounded
+                   command-line chunks.
 
     .. moduleauthor:: Myron Walker <myron.walker@gmail.com>
 """
@@ -281,26 +283,44 @@ class PwshFileWriter:
     """
         Writes bytes to a file on the Hyper-V host through ``pwsh``.
 
-        The content travels as base64 in chunks sized to keep every command
-        line within :data:`PWSH_COMMAND_LINE_LIMIT` (less
-        :data:`PWSH_COMMAND_LINE_HEADROOM`).  The chunks are appended to
-        ``<target>.ccai-partial``, whose size and SHA-256 are then checked
-        before it is renamed over the target, so the target is either the
-        complete new content or left as it was.  A failed write removes
-        the partial file.  Content never appears in an error message: the
-        reported command lines carry ``<redacted>`` in its place.
+        The content is written to ``<target>.ccai-partial``, whose size and
+        SHA-256 are then checked before it is renamed over the target, so
+        the target is either the complete new content or left as it was.
+        A failed write removes the partial file.  Content never appears in
+        an error message: the reported command lines carry ``<redacted>``
+        in its place, and stderr quoted in an error is scrubbed.
 
-        Every dispatch uses ``aspects.connection_timeout``.  Appends are
-        not idempotent, so no step is retried; a caller retries the whole
+        How the content travels depends on what the runner declares through
+        ``runner_capabilities(runner)``:
+
+        * ``private_stdin`` and ``binary_stdin``: the raw bytes go on the
+          script's standard input in one dispatch and are copied into the
+          partial file.
+        * ``private_stdin`` only: the content goes on standard input as
+          base64 text in one dispatch, read with ``[Console]::In`` and
+          decoded with ``[Convert]::FromBase64String``.
+        * Neither (the fallback, unchanged from 1.4.0): base64 in chunks
+          sized to keep every command line within
+          :data:`PWSH_COMMAND_LINE_LIMIT` (less
+          :data:`PWSH_COMMAND_LINE_HEADROOM`), appended one dispatch per
+          chunk.  The chunks travel inside the PowerShell command lines, so
+          with a remote SSH runner a chunk can briefly appear in the host's
+          process list while its command runs, and a runner that logs its
+          argv logs them.  Use a runner that declares ``private_stdin`` to
+          keep the content off command lines.
+
+        Empty content needs no transfer and always takes the chunk path's
+        create-then-commit steps.
+
+        Every dispatch uses ``aspects.connection_timeout``; on the stdin
+        paths the whole content goes in one dispatch, so a large file needs
+        a timeout long enough for its transfer.  Writes are not
+        idempotent, so no step is retried; a caller retries the whole
         write.
 
-        The base64 chunks travel inside the PowerShell command lines, so
-        with a remote SSH runner a chunk can briefly appear in the host's
-        process list while its command runs.  A later foundations change (a
-        bytes or stdin channel on ``ICommandRunner``) will move the content
-        to stdin.  The multi-statement one-liners are a documented exception
-        to the single-statement rule (D47); every caller value in them still
-        goes through :func:`pwsh_quote`.
+        The multi-statement one-liners are a documented exception to the
+        single-statement rule (D47); every caller value in them still goes
+        through :func:`pwsh_quote`.
     """
 
     def __init__(self, *, dispatcher: PowershellDispatcher) -> None:
@@ -325,14 +345,24 @@ class PwshFileWriter:
             :raises: SemanticError, HypervCmdletError
         """
         partial_path = target_path + PARTIAL_SUFFIX
-        chunk_chars = self.chunk_chars(partial_path=partial_path, what=what)
-        chunk_bytes = (chunk_chars // 4) * 3
+        capabilities = self._dispatcher.runner_capabilities()
+        use_stdin = capabilities.private_stdin is True and len(content) > 0
+        binary_stdin = capabilities.binary_stdin is True
 
-        begin_script = self._begin_script(partial_path=partial_path)
+        if use_stdin is True:
+            stdin_script = self._stdin_script(partial_path=partial_path,
+                                              binary=binary_stdin)
+            require_fits(script=stdin_script, what=what)
+        else:
+            chunk_chars = self.chunk_chars(partial_path=partial_path,
+                                           what=what)
+            chunk_bytes = (chunk_chars // 4) * 3
+            begin_script = self._begin_script(partial_path=partial_path)
+            require_fits(script=begin_script, what=what)
+
         commit_script = self._commit_script(partial_path=partial_path,
                                             target_path=target_path,
                                             content=content)
-        require_fits(script=begin_script, what=what)
         require_fits(script=self._commit_display(partial_path=partial_path,
                                                  target_path=target_path,
                                                  size=len(content)),
@@ -340,13 +370,17 @@ class PwshFileWriter:
 
         committed = False
         try:
-            self._dispatcher.dispatch_script(script=begin_script,
-                                             display=begin_script,
-                                             aspects=aspects)
-            for offset in range(0, len(content), chunk_bytes):
-                piece = content[offset:offset + chunk_bytes]
-                self._append(partial_path=partial_path, piece=piece,
-                             aspects=aspects)
+            if use_stdin is True:
+                self._send_stdin(script=stdin_script, content=content,
+                                 binary=binary_stdin, aspects=aspects)
+            else:
+                self._dispatcher.dispatch_script(script=begin_script,
+                                                 display=begin_script,
+                                                 aspects=aspects)
+                for offset in range(0, len(content), chunk_bytes):
+                    piece = content[offset:offset + chunk_bytes]
+                    self._append(partial_path=partial_path, piece=piece,
+                                 aspects=aspects)
             self._dispatcher.dispatch_script(
                 script=commit_script,
                 display=self._commit_display(partial_path=partial_path,
@@ -410,6 +444,35 @@ class PwshFileWriter:
                                          aspects=aspects, redact=[chunk])
         return
 
+    def _send_stdin(self, *, script: str, content: bytes, binary: bool,
+                    aspects: AspectsRunner) -> None:
+        """
+            Write the whole content to the partial file through the
+            runner's private stdin, in one dispatch.
+
+            The script carries no content, so it is its own display; the
+            base64 text sent on stdin is still scrubbed from any stderr
+            quoted in an error.
+
+            :param script: The stdin script from :meth:`_stdin_script`.
+            :param content: The bytes to write (not empty).
+            :param binary: True to send the raw bytes (the runner declares
+                ``binary_stdin``), False to send base64 text.
+            :param aspects: AspectsRunner controlling behaviour.
+
+            :raises: SemanticError, HypervCmdletError
+        """
+        if binary is True:
+            payload = content
+            redact = []
+        else:
+            payload = base64.b64encode(content).decode("ascii")
+            redact = [payload]
+        self._dispatcher.dispatch_script(script=script, display=script,
+                                         aspects=aspects, redact=redact,
+                                         stdin=payload)
+        return
+
     def _discard(self, *, partial_path: str,
                  primary: Optional[BaseException],
                  aspects: AspectsRunner) -> None:
@@ -455,6 +518,36 @@ class PwshFileWriter:
             "[IO.Path]::GetDirectoryName($p))",
             "[IO.File]::WriteAllBytes($p, [byte[]]::new(0))",
         ])
+        return rtnval
+
+    @staticmethod
+    def _stdin_script(*, partial_path: str, binary: bool) -> str:
+        """
+            Render the script that creates the parent directory and writes
+            the partial file from standard input.
+
+            :param partial_path: The partial file.
+            :param binary: True to copy raw bytes from the standard input
+                stream; False to read base64 text with ``[Console]::In``
+                and decode it.
+
+            :returns: The script text.
+        """
+        body = [
+            "$p = {}".format(pwsh_quote(value=partial_path)),
+            "[void][IO.Directory]::CreateDirectory("
+            "[IO.Path]::GetDirectoryName($p))",
+        ]
+        if binary is True:
+            body.append("$i = [Console]::OpenStandardInput()")
+            body.append("$f = [IO.File]::Open($p, [IO.FileMode]::Create, "
+                        "[IO.FileAccess]::Write)")
+            body.append("try { $i.CopyTo($f) } finally { $f.Dispose() }")
+        else:
+            body.append("$b = [Convert]::FromBase64String("
+                        "[Console]::In.ReadToEnd())")
+            body.append("[IO.File]::WriteAllBytes($p, $b)")
+        rtnval = compose_script(body=body)
         return rtnval
 
     @staticmethod
