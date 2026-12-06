@@ -118,7 +118,8 @@ class HypervClient:
     @property
     def host(self) -> HostGroup:
         """
-            Return the host-info API group.
+            Return the host API group (host information and
+            ``write_file``).
 
             :returns: The HostGroup.
         """
@@ -138,7 +139,7 @@ class HypervClient:
     @property
     def vhdx(self) -> VhdxGroup:
         """
-            Return the VHDX disk API group.
+            Return the VHDX disk API group (including ``inject_file``).
 
             :returns: The VhdxGroup.
         """

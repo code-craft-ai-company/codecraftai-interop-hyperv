@@ -98,6 +98,7 @@ When checking out the code for this repository in order to test changes, agents 
 - One transport per package: this package SHALL NOT mix PowerShell cmdlet invocation with REST or native bindings.
 - Every public method takes `aspects: AspectsRunner = DEFAULT_HYPERV_ASPECTS` as a named-only parameter.
 - All PowerShell argument substitution flows through a safe quoter that rejects newline/null injection and validates that the rendered command is single-statement.
+  - Documented exception (D47): the file-transfer one-liners in `pwsh/pwshfilewriter.py` and `VhdxGroup.inject_file` (chunk append, size and SHA-256 check, rename, mount and dismount) are single-line scripts with several `;`-separated statements inside `try`/`catch`. Every caller value in them still goes through `pwsh_quote`.
 
 # Pull Request Guidelines
 
