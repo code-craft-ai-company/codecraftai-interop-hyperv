@@ -34,6 +34,7 @@ class MockCommandRunner:
         self._rules: List[tuple] = []
         self.invocations: List[str] = []
         self.argv_invocations: List[List[str]] = []
+        self.run_keywords: List[Dict[str, object]] = []
         self._default: Optional[RunResult] = None
         return
 
@@ -111,11 +112,11 @@ class MockCommandRunner:
             Execute a recorded command and return its seeded result.
 
             :param args: The ``pwsh`` argv list.
-            :param elevated: Ignored; recorded only for compatibility.
+            :param elevated: Recorded in ``run_keywords``.
             :param cwd: Ignored.
             :param env: Ignored.
-            :param stdin: Ignored.
-            :param timeout: Ignored.
+            :param stdin: Recorded in ``run_keywords``.
+            :param timeout: Recorded in ``run_keywords``.
             :param on_output: Ignored.
             :param on_error: Ignored.
             :param capture_output: Ignored.
@@ -125,6 +126,8 @@ class MockCommandRunner:
         command = args[-1] if len(args) > 0 else ""
         self.invocations.append(command)
         self.argv_invocations.append(list(args))
+        self.run_keywords.append({"elevated": elevated, "stdin": stdin,
+                                  "timeout": timeout})
 
         for predicate, result in self._rules:
             if predicate(command) is True:
