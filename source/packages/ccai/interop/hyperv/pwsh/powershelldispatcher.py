@@ -16,9 +16,12 @@ __credits__ = []
 import os
 import re
 
-from typing import Any, Dict, List, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Union
 
-from ccai.interfaces.icommandrunner import ICommandRunner, RunResult
+from ccai.errors.exceptions import SemanticError
+from ccai.interfaces.icommandrunner import (
+    ICommandRunner, RunnerCapabilities, RunResult, runner_capabilities
+)
 
 from ccai.interop.hyperv.aspectshyperv import AspectsRunner
 from ccai.interop.hyperv.exceptions.hypervcmdleterror import (
@@ -60,6 +63,16 @@ class PowershellDispatcher:
         """
         self._runner: ICommandRunner = runner
         return
+
+    def runner_capabilities(self) -> RunnerCapabilities:
+        """
+            Return the optional capabilities the injected runner declares
+            (every flag ``False`` for a runner that declares none).
+
+            :returns: The runner's :class:`RunnerCapabilities`.
+        """
+        rtnval = runner_capabilities(self._runner)
+        return rtnval
 
     def dispatch_record(self, *, builder: PwshScriptBuilder,
                         aspects: AspectsRunner) -> Any:
@@ -110,7 +123,9 @@ class PowershellDispatcher:
 
     def dispatch_script(self, *, script: str, display: str,
                         aspects: AspectsRunner,
-                        redact: Sequence[str] = ()) -> RunResult:
+                        redact: Sequence[str] = (),
+                        stdin: Optional[Union[str, bytes]] = None
+                        ) -> RunResult:
         """
             Dispatch a composed PowerShell script (several statements) and
             return the RunResult.
@@ -121,20 +136,63 @@ class PowershellDispatcher:
             ``redact`` value (and any fragment of one) is removed from the
             stderr quoted in a :class:`HypervCmdletError`.
 
+            ``stdin`` carries private content to the script's standard
+            input.  It is passed to the runner only when the runner
+            declares ``private_stdin`` (its promise that stdin never reaches
+            argv, a process list or a log), and as ``bytes`` only when it
+            also declares ``binary_stdin``; otherwise a SemanticError is
+            raised before anything is dispatched.  ``None`` (the default)
+            calls the runner exactly as before, without a ``stdin`` keyword.
+
             :param script: The PowerShell script text passed to
                 ``pwsh -Command``.
             :param display: The redacted script text used in errors.
             :param aspects: AspectsRunner controlling behaviour.
             :param redact: Values that must not appear in error text.
+            :param stdin: Private text or bytes for the script's standard
+                input, or None.
 
             :returns: The RunResult (exit code 0).
-            :raises: HypervCmdletError
+            :raises: SemanticError, HypervCmdletError
         """
+        if stdin is not None:
+            self._require_private_stdin(stdin=stdin, display=display)
         argv = list(PWSH_ARGV_PREFIX)
         argv.append(script)
         rtnval = self._run_argv(argv=argv, command_line=display,
-                                aspects=aspects, redact=redact)
+                                aspects=aspects, redact=redact, stdin=stdin)
         return rtnval
+
+    def _require_private_stdin(self, *, stdin: Union[str, bytes],
+                               display: str) -> None:
+        """
+            Check that the runner may be given private stdin content.
+
+            :param stdin: The stdin content (never named in the error).
+            :param display: The redacted script text, named in the error.
+
+            :raises: SemanticError
+        """
+        capabilities = self.runner_capabilities()
+        problem = None
+        if not isinstance(stdin, (str, bytes)):
+            problem = "stdin must be str or bytes, got {}".format(
+                type(stdin).__name__)
+        elif capabilities.private_stdin is not True:
+            problem = "the runner does not declare private_stdin"
+        elif (isinstance(stdin, bytes)
+              and capabilities.binary_stdin is not True):
+            problem = "bytes stdin needs a runner that declares binary_stdin"
+
+        if problem is not None:
+            err_msg_lines = [
+                "PowershellDispatcher.dispatch_script refused private stdin "
+                "content: {}.".format(problem)
+            ]
+            err_msg_lines.append("COMMAND: {}".format(display))
+            err_msg = os.linesep.join(err_msg_lines)
+            raise SemanticError(err_msg)
+        return
 
     def _run(self, *, builder: PwshScriptBuilder,
              aspects: AspectsRunner) -> RunResult:
@@ -156,7 +214,8 @@ class PowershellDispatcher:
 
     def _run_argv(self, *, argv: List[str], command_line: str,
                   aspects: AspectsRunner,
-                  redact: Sequence[str] = ()) -> RunResult:
+                  redact: Sequence[str] = (),
+                  stdin: Optional[Union[str, bytes]] = None) -> RunResult:
         """
             Execute an argv through the runner and check the exit code.
 
@@ -164,15 +223,26 @@ class PowershellDispatcher:
             :param command_line: The command text reported in errors.
             :param aspects: AspectsRunner controlling behaviour.
             :param redact: Values removed from the stderr quoted in errors.
+            :param stdin: Content for the command's standard input (already
+                checked against the runner's capabilities), or None to call
+                the runner without a ``stdin`` keyword.
 
             :returns: The RunResult.
             :raises: HypervCmdletError
         """
-        run_result = self._runner.run(
-            argv,
-            elevated=aspects.elevated,
-            timeout=aspects.connection_timeout,
-        )
+        if stdin is None:
+            run_result = self._runner.run(
+                argv,
+                elevated=aspects.elevated,
+                timeout=aspects.connection_timeout,
+            )
+        else:
+            run_result = self._runner.run(
+                argv,
+                elevated=aspects.elevated,
+                stdin=stdin,
+                timeout=aspects.connection_timeout,
+            )
 
         if run_result.timed_out is True:
             err_msg_lines = ["Hyper-V cmdlet timed out."]

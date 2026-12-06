@@ -118,8 +118,8 @@ class HypervClient:
     @property
     def host(self) -> HostGroup:
         """
-            Return the host API group (host information and
-            ``write_file``).
+            Return the host API group (host information, ``write_file``
+            and ``delete_file``).
 
             :returns: The HostGroup.
         """

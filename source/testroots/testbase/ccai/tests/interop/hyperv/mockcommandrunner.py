@@ -15,7 +15,7 @@ __credits__ = []
 
 from typing import Callable, Dict, List, Optional
 
-from ccai.interfaces.icommandrunner import RunResult
+from ccai.interfaces.icommandrunner import RunnerCapabilities, RunResult
 
 
 class MockCommandRunner:
@@ -25,12 +25,20 @@ class MockCommandRunner:
         The runner matches each invocation against an ordered list of
         ``(predicate, RunResult)`` rules; the first matching rule is used.
         Every invocation's command string is recorded for assertion.
+
+        ``capabilities`` is what the runner declares to
+        ``runner_capabilities``; the default ``None`` declares nothing.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *,
+                 capabilities: Optional[RunnerCapabilities] = None) -> None:
         """
             Initialise an empty MockCommandRunner.
+
+            :param capabilities: The RunnerCapabilities to declare, or None
+                to declare none.
         """
+        self.capabilities: Optional[RunnerCapabilities] = capabilities
         self._rules: List[tuple] = []
         self.invocations: List[str] = []
         self.argv_invocations: List[List[str]] = []
